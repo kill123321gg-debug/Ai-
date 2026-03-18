@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能体育考试 - 学生端</title>
+    <link rel="stylesheet" href="https://unpkg.com/element-plus/dist/index.css">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Arial, sans-serif; background: #f5f7fa; }
+        .exam-container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+        .exam-header { background: white; padding: 20px; border-radius: 8px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; }
+        .exam-title { font-size: 24px; font-weight: bold; color: #303133; }
+        .student-info { color: #606266; }
+        .main-area { display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
+        .video-section { background: white; padding: 20px; border-radius: 8px; }
+        .video-container { position: relative; width: 100%; background: #000; border-radius: 8px; overflow: hidden; }
+        #videoElement { width: 100%; display: block; }
+        #overlayCanvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+        .video-controls { margin-top: 15px; display: flex; gap: 10px; justify-content: center; }
+        .info-section { display: flex; flex-direction: column; gap: 20px; }
+        .count-card { background: white; padding: 30px; border-radius: 8px; text-align: center; }
+        .count-value { font-size: 72px; font-weight: bold; color: #409eff; }
+        .count-label { font-size: 18px; color: #909399; margin-top: 10px; }
+        .timer-card { background: white; padding: 20px; border-radius: 8px; text-align: center; }
+        .timer-value { font-size: 36px; font-weight: bold; color: #67c23a; }
+        .exam-type-select { background: white; padding: 20px; border-radius: 8px; }
+        .exam-type-option { padding: 10px; margin: 5px 0; border: 2px solid #dcdfe6; border-radius: 4px; cursor: pointer; text-align: center; transition: all 0.3s; }
+        .exam-type-option:hover { border-color: #409eff; }
+        .exam-type-option.selected { border-color: #409eff; background: #ecf5ff; }
+        .verification-panel { background: white; padding: 30px; border-radius: 8px; text-align: center; }
+        .verification-video { width: 100%; max-width: 400px; border-radius: 8px; background: #000; margin-bottom: 20px; }
+        .result-card { background: white; padding: 30px; border-radius: 8px; margin-top: 20px; }
+        .result-score { font-size: 48px; font-weight: bold; color: #409eff; text-align: center; margin: 20px 0; }
+        .evaluation-text { line-height: 2; white-space: pre-wrap; padding: 20px; background: #f5f7fa; border-radius: 8px; }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <div class="exam-container">
+            <div class="exam-header">
+                <div class="exam-title">智能体育考试系统</div>
+                <div class="student-info">考生: {{ studentName || '请先进行人脸验证' }}</div>
+            </div>
+            
+            <!-- 人脸验证阶段 -->
+            <div v-if="examStage === 'verify'" class="verification-panel">
+                <h2 style="margin-bottom: 20px;">人脸身份验证</h2>
+                <p style="color: #909399; margin-bottom: 20px;">请站在摄像头前，进行身份验证</p>
+                <video id="verifyVideo" class="verification-video" autoplay playsinline></video>
+                <div>
+                    <el-button type="primary" size="large" @click="startVerification" :loading="verifying">开始验证</el-button>
+                </div>
+                <div v-if="verifyResult" style="margin-top: 20px;">
+                    <el-tag :type="verifyResult.match ? 'success' : 'danger'" size="large">
+                        {{ verifyResult.match ? '验证成功' : '验证失败' }}
+                    </el-tag>
+                    <div v-if="verifyResult.match" style="margin-top: 20px;">
+                        <el-button type="primary" size="large" @click="selectExamType">选择考试项目</el-button>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- 选择考试项目阶段 -->
+            <div v-if="examStage === 'select'" class="exam-type-select">
+                <h2 style="margin-bottom: 20px;">选择考试项目</h2>
+                <div class="exam-type-option" :class="selectedExamType === 'pull_up' ? 'selected' : ''" @click="selectedExamType = 'pull_up'">
+                    <div style="font-size: 24px; font-weight: bold;">引体向上</div>
+                    <div style="color: #909399;">男生项目</div>
+                </div>
+                <div class="exam-type-option" :class="selectedExamType === 'push_up' ? 'selected' : ''" @click="selectedExamType = 'push_up'">
+                    <div style="font-size: 24px; font-weight: bold;">俯卧撑</div>
+                    <div style="color: #909399;">男女生项目</div>
+                </div>
+                <div class="exam-type-option" :class="selectedExamType === 'sit_up' ? 'selected' : ''" @click="selectedExamType = 'sit_up'">
+                    <div style="font-size: 24px; font-weight: bold;">仰卧起坐</div>
+                    <div style="color: #909399;">女生项目</div>
+                </div>
+                <div style="margin-top: 30px; text-align: center;">
+                    <el-button type="primary" size="large" @click="startExam" :disabled="selectedExamType ? false : true">开始考试</el-button>
+                </div>
+            </div>
+            
+            <!-- 考试进行阶段 -->
+            <div v-if="examStage === 'exam'" class="main-area">
+                <div class="video-section">
+                    <div class="video-container">
+                        <video id="videoElement" autoplay playsinline></video>
+                        <canvas id="overlayCanvas"></canvas>
+                    </div>
+                    <div class="video-controls">
+                        <el-button type="danger" size="large" @click="stopExam" :disabled="isExamining ? true : false">结束考试</el-button>
+                    </div>
+                </div>
+                <div class="info-section">
+                    <div class="count-card">
+                        <div class="count-value">{{ currentCount }}</div>
+                        <div class="count-label">动作计数</div>
+                    </div>
+                    <div class="timer-card">
+                        <div class="timer-value">{{ formatTime(examDuration) }}</div>
+                        <div style="color: #909399; margin-top: 10px;">考试时长</div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- 考试结果阶段 -->
+            <div v-if="examStage === 'result'" class="result-card">
+                <h2 style="text-align: center;">考试完成!</h2>
+                <div class="result-score">{{ finalScore }}分</div>
+                <div style="text-align: center; color: #909399;">
+                    <div>完成动作: {{ finalCount }}次</div>
+                    <div>考试时长: {{ formatTime(finalDuration) }}</div>
+                </div>
+                
+                <div v-if="evaluation" style="margin-top: 30px;">
+                    <h3 style="margin-bottom: 15px;">智能评价</h3>
+                    <div class="evaluation-text">{{ evaluation }}</div>
+                </div>
+                <div v-else style="margin-top: 30px; text-align: center;">
+                    <el-button type="primary" @click="generateEvaluation" :loading="evaluating">生成智能评价</el-button>
+                </div>
+                
+                <div style="margin-top: 30px; text-align: center;">
+                    <el-button @click="resetExam">重新考试</el-button>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://unpkg.com/element-plus"></script>
+    <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+    <script>
+        const { createApp, ref, reactive, onMounted, onUnmounted } = Vue;
+        const { ElMessage } = ElementPlus;
+        
+        const app = createApp({
+            setup() {
+                const examStage = ref('verify');
+                const studentId = ref(null);
+                const studentName = ref('');
+                const verifying = ref(false);
+                const verifyResult = ref(null);
+                const selectedExamType = ref('');
+                const isExamining = ref(false);
+                const currentCount = ref(0);
+                const examDuration = ref(0);
+                const finalScore = ref(0);
+                const finalCount = ref(0);
+                const finalDuration = ref(0);
+                const evaluation = ref('');
+                const evaluating = ref(false);
+                
+                let videoStream = null;
+                let processingInterval = null;
+                let timerInterval = null;
+                let videoElement = null;
+                let overlayCanvas = null;
+                let ctx = null;
+                
+                const api = axios.create({ baseURL: '' });
+                api.interceptors.response.use(res => res.data);
+                
+                const initVerifyCamera = async () => {
+                    try {
+                        const stream = await navigator.mediaDevices.getUserMedia({ 
+                            video: { width: 640, height: 480, facingMode: 'user' } 
+                        });
+                        const video = document.getElementById('verifyVideo');
+                        video.srcObject = stream;
+                        videoStream = stream;
+                    } catch (e) {
+                        ElMessage.error('无法访问摄像头');
+                    }
+                };
+                
+                const startVerification = async () => {
+                    verifying.value = true;
+                    try {
+                        const video = document.getElementById('verifyVideo');
+                        const canvas = document.createElement('canvas');
+                        canvas.width = video.videoWidth;
+                        canvas.height = video.videoHeight;
+                        canvas.getContext('2d').drawImage(video, 0, 0);
+                        const image = canvas.toDataURL('image/jpeg').split(',')[1];
+                        
+                        const res = await api.post('/api/ai/verify-face', { image });
+                        
+                        if (res.code === 200) {
+                            verifyResult.value = res.data;
+                            if (res.data.match && res.data.student) {
+                                studentId.value = res.data.student.id;
+                                studentName.value = res.data.student.name;
+                            }
+                        } else {
+                            ElMessage.error(res.message);
+                        }
+                    } catch (e) {
+                        ElMessage.error('验证失败');
+                    }
+                    verifying.value = false;
+                };
+                
+                const selectExamType = () => {
+                    if (videoStream) {
+                        videoStream.getTracks().forEach(t => t.stop());
+                    }
+                    examStage.value = 'select';
+                };
+                
+                const startExam = async () => {
+                    try {
+                        const res = await api.post('/api/ai/start-exam', {
+                            student_id: studentId.value,
+                            exam_type: selectedExamType.value
+                        });
+                        
+                        if (res.code === 200) {
+                            initExamCamera();
+                            examStage.value = 'exam';
+                            isExamining.value = true;
+                            examDuration.value = 0;
+                            
+                            timerInterval = setInterval(() => {
+                                examDuration.value++;
+                            }, 1000);
+                            
+                            processingInterval = setInterval(processExamFrame, 100);
+                        } else {
+                            ElMessage.error(res.message);
+                        }
+                    } catch (e) {
+                        ElMessage.error('开始考试失败');
+                    }
+                };
+                
+                const initExamCamera = async () => {
+                    try {
+                        videoElement = document.getElementById('videoElement');
+                        overlayCanvas = document.getElementById('overlayCanvas');
+                        ctx = overlayCanvas.getContext('2d');
+                        
+                        const stream = await navigator.mediaDevices.getUserMedia({ 
+                            video: { width: 640, height: 480, facingMode: 'user' } 
+                        });
+                        videoElement.srcObject = stream;
+                        videoStream = stream;
+                        
+                        videoElement.onloadedmetadata = () => {
+                            overlayCanvas.width = videoElement.videoWidth;
+                            overlayCanvas.height = videoElement.videoHeight;
+                        };
+                    } catch (e) {
+                        ElMessage.error('无法访问摄像头');
+                    }
+                };
+                
+                const processExamFrame = async () => {
+                    if (!videoElement || !isExamining.value) return;
+                    
+                    try {
+                        const canvas = document.createElement('canvas');
+                        canvas.width = videoElement.videoWidth;
+                        canvas.height = videoElement.videoHeight;
+                        canvas.getContext('2d').drawImage(videoElement, 0, 0);
+                        const image = canvas.toDataURL('image/jpeg').split(',')[1];
+                        
+                        const res = await api.post('/api/ai/process-frame', { image });
+                        
+                        if (res.code === 200) {
+                            currentCount.value = res.data.count;
+                            examDuration.value = res.data.exam_duration;
+                            
+                            if (res.data.keypoints && res.data.keypoints.length > 0) {
+                                drawKeypoints(res.data.keypoints[0]);
+                            }
+                        }
+                    } catch (e) {
+                        console.error('处理帧失败:', e);
+                    }
+                };
+                
+                const drawKeypoints = (keypoints) => {
+                    if (!ctx || !overlayCanvas) return;
+                    
+                    ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+                    
+                    const connections = [
+                        [5, 6], [5, 7], [7, 9], [6, 8], [8, 10],
+                        [5, 11], [6, 12], [11, 12],
+                        [11, 13], [13, 15], [12, 14], [14, 16]
+                    ];
+                    
+                    ctx.strokeStyle = '#409eff';
+                    ctx.lineWidth = 3;
+                    
+                    connections.forEach(([i, j]) => {
+                        if (keypoints[i] && keypoints[j]) {
+                            ctx.beginPath();
+                            ctx.moveTo(keypoints[i].x, keypoints[i].y);
+                            ctx.lineTo(keypoints[j].x, keypoints[j].y);
+                            ctx.stroke();
+                        }
+                    });
+                    
+                    keypoints.forEach(kp => {
+                        if (kp) {
+                            ctx.fillStyle = '#f56c6c';
+                            ctx.beginPath();
+                            ctx.arc(kp.x, kp.y, 5, 0, 2 * Math.PI);
+                            ctx.fill();
+                        }
+                    });
+                };
+                
+                const stopExam = async () => {
+                    isExamining.value = false;
+                    
+                    if (processingInterval) clearInterval(processingInterval);
+                    if (timerInterval) clearInterval(timerInterval);
+                    if (videoStream) videoStream.getTracks().forEach(t => t.stop());
+                    
+                    try {
+                        const res = await api.post('/api/ai/end-exam');
+                        if (res.code === 200) {
+                            finalScore.value = res.data.score;
+                            finalCount.value = res.data.count;
+                            finalDuration.value = res.data.duration;
+                            examStage.value = 'result';
+                        } else {
+                            ElMessage.error(res.message);
+                        }
+                    } catch (e) {
+                        ElMessage.error('结束考试失败');
+                    }
+                };
+                
+                const generateEvaluation = async () => {
+                    evaluating.value = true;
+                    try {
+                        const records = (await api.get('/api/exams', { params: { page_size: 1 } })).data.list;
+                        if (records.length > 0) {
+                            const res = await api.post('/api/evaluate', { record_id: records[0].id });
+                            if (res.code === 200) {
+                                evaluation.value = res.data.evaluation;
+                            }
+                        }
+                    } catch (e) {
+                        ElMessage.error('生成评价失败');
+                    }
+                    evaluating.value = false;
+                };
+                
+                const resetExam = () => {
+                    examStage.value = 'verify';
+                    studentId.value = null;
+                    studentName.value = '';
+                    verifyResult.value = null;
+                    selectedExamType.value = '';
+                    currentCount.value = 0;
+                    examDuration.value = 0;
+                    finalScore.value = 0;
+                    finalCount.value = 0;
+                    finalDuration.value = 0;
+                    evaluation.value = '';
+                    initVerifyCamera();
+                };
+                
+                const formatTime = (seconds) => {
+                    const m = Math.floor(seconds / 60);
+                    const s = seconds % 60;
+                    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+                };
+                
+                onMounted(() => {
+                    initVerifyCamera();
+                });
+                
+                onUnmounted(() => {
+                    if (videoStream) videoStream.getTracks().forEach(t => t.stop());
+                    if (processingInterval) clearInterval(processingInterval);
+                    if (timerInterval) clearInterval(timerInterval);
+                });
+                
+                return {
+                    examStage, studentName, verifying, verifyResult, selectedExamType,
+                    isExamining, currentCount, examDuration, finalScore, finalCount,
+                    finalDuration, evaluation, evaluating,
+                    startVerification, selectExamType, startExam, stopExam,
+                    generateEvaluation, resetExam, formatTime
+                };
+            }
+        });
+        
+        app.use(ElementPlus);
+        app.mount('#app');
+    </script>
+</body>
+</html>
